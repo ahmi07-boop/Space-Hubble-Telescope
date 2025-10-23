@@ -1,0 +1,543 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Hubble — Stylized Educational Universe Explorer</title>
+<style>
+  :root{--bg:#04050a;--panel:rgba(255,255,255,0.03);--accent:#7dd3fc}
+  html,body{height:100%;margin:0;font-family:Inter,system-ui,Segoe UI,Roboto,Arial;background:var(--bg);color:#e6eef8}
+  .app{display:flex;gap:16px;padding:18px;box-sizing:border-box;height:100%}
+  .left{flex:1;display:flex;flex-direction:column;gap:12px}
+  .viewport{flex:1;position:relative;border-radius:12px;background:linear-gradient(180deg,rgba(255,255,255,0.02),transparent);overflow:hidden;box-shadow:0 12px 40px rgba(0,0,0,0.6);padding:10px}
+  .hubble-svg{width:60%;max-width:720px;display:block;margin:0 auto;transform-origin:center center}
+  #starfield{position:absolute;inset:0;width:100%;height:100%;z-index:0}
+  #distantCanvas{position:absolute;inset:0;width:100%;height:100%;z-index:1;pointer-events:none}
+  #lensOverlay{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:60%;height:60%;border-radius:50%;pointer-events:none;mix-blend-mode:screen;z-index:4}
+  #zoomView{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;z-index:6;pointer-events:none}
+  #zoomCanvas{width:78%;height:78%;border-radius:12px;box-shadow:0 22px 60px rgba(0,0,0,0.6);pointer-events:auto}
+
+  .right{width:360px;display:flex;flex-direction:column;gap:12px}
+  .panel{background:var(--panel);padding:12px;border-radius:12px;border:1px solid rgba(255,255,255,0.03)}
+  .controls{display:flex;gap:8px;flex-wrap:wrap}
+  .btn{background:transparent;border:1px solid rgba(125,211,252,0.12);padding:8px 10px;border-radius:8px;color:var(--accent);cursor:pointer}
+  select, .info{width:100%;margin-top:8px}
+  .legend{font-size:13px;line-height:1.4;color:#cfefff}
+  .pausedBadge{position:absolute;left:50%;transform:translateX(-50%);top:14px;background:rgba(0,0,0,0.5);padding:6px 10px;border-radius:8px;font-family:monospace;z-index:20;display:none}
+  footer{position:fixed;right:14px;bottom:14px;font-size:12px;opacity:0.8}
+  @media(max-width:980px){.app{flex-direction:column}.right{width:auto}}
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="left">
+    <div class="viewport" id="viewport">
+      <canvas id="starfield"></canvas>
+      <canvas id="distantCanvas" width="1400" height="700"></canvas>
+
+      <!-- stylized Hubble SVG (decorative) -->
+      <svg class="hubble-svg" id="hubble" viewBox="0 0 1600 500" xmlns="http://www.w3.org/2000/svg" style="position:relative;z-index:3">
+        <defs>
+          <radialGradient id="lg"><stop offset="0%" stop-color="#cfefff" stop-opacity="0.9"/><stop offset="100%" stop-color="#001622" stop-opacity="0.6"/></radialGradient>
+        </defs>
+        <rect x="120" y="60" width="1160" height="140" rx="20" fill="#7f99a8" opacity="0.95"/>
+        <ellipse cx="200" cy="130" rx="70" ry="58" fill="url(#lg)"/>
+        <g fill="#cfefff" font-family="monospace" font-size="14">
+          <text x="260" y="230">Instrument Bay</text>
+          <text x="760" y="230">Antenna</text>
+        </g>
+      </svg>
+
+      <div id="lensOverlay"><svg viewBox="0 0 100 100" width="100%" height="100%"><defs><radialGradient id="pulse"><stop offset="0%" stop-color="#7dd3fc" stop-opacity="0.12"/><stop offset="50%" stop-color="#7dd3fc" stop-opacity="0.06"/><stop offset="100%" stop-color="#7dd3fc" stop-opacity="0"/></radialGradient></defs><rect width="100%" height="100%" rx="999" fill="url(#pulse)" /></svg></div>
+
+      <div id="zoomView" style="display:none"><canvas id="zoomCanvas" width="900" height="900"></canvas></div>
+      <div class="pausedBadge" id="pausedBadge">MOTION PAUSED</div>
+    </div>
+
+    <div class="panel" style="display:flex;justify-content:space-between;align-items:center">
+      <div>
+        <strong>Hubble — Stylized Educational Explorer</strong>
+        <div class="legend">Select an object to explore animated, labeled, and educational visualizations.</div>
+      </div>
+      <div class="controls">
+        <button class="btn" id="btnPause">Pause Motion</button>
+        <button class="btn" id="btnExport">Export PNG</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="right">
+    <div class="panel">
+      <label for="objectSelect"><strong>Choose object / scene</strong></label>
+      <select id="objectSelect">
+        <option value="sun">Sun — Fusion & activity</option>
+        <option value="moon">Moon — phases</option>
+        <option value="mercury">Mercury</option>
+        <option value="venus">Venus</option>
+        <option value="mars">Mars</option>
+        <option value="saturn">Saturn</option>
+        <option value="neptune">Neptune</option>
+        <option value="uranus">Uranus</option>
+        <option value="pluto">Pluto</option>
+        <option value="milkyway">Milky Way (spiral)</option>
+        <option value="wormhole">Wormhole (stylized)</option>
+        <option value="blackhole">Black Hole (stylized)</option>
+        <option value="whitehole">White Hole (stylized)</option>
+        <option value="fusion">Fusion & Reactions (Sun vs Planets)</option>
+        <option value="starBegin">Star Birth — Protostar</option>
+        <option value="starEnd">Star Death — Supernova & aftermath</option>
+      </select>
+    </div>
+
+    <div class="panel" id="explain">
+      <strong>Explanation</strong>
+      <div id="explainText" class="legend" style="margin-top:8px">Choose an object to see a stylized educational scene. The "Fusion & Reactions" entry explains fusion in stars and clarifies why planets don't undergo stellar fusion.</div>
+    </div>
+
+    <div class="panel">
+      <strong>Controls</strong>
+      <div style="margin-top:8px" class="legend">Use the "Pause Motion" button to stop all animations and ambient sound. Export saves the current telescope view + object as PNG.</div>
+    </div>
+
+    <div class="panel">
+      <strong>Credits</strong>
+      <div class="legend">Stylized animations — educational. Not to scale. Physics simplified for clarity.</div>
+    </div>
+  </div>
+</div>
+<footer>Open this file locally in your browser to run the simulation.</footer>
+
+<script>
+// ---------- Globals & state ----------
+const starCanvas=document.getElementById('starfield');
+const sctx=starCanvas.getContext('2d');
+const distant=document.getElementById('distantCanvas');
+const dctx=distant.getContext('2d');
+const zoomView=document.getElementById('zoomView');
+const zoomCanvas=document.getElementById('zoomCanvas');
+const zctx=zoomCanvas.getContext('2d');
+const pauseBtn=document.getElementById('btnPause');
+const exportBtn=document.getElementById('btnExport');
+const select=document.getElementById('objectSelect');
+const explainText=document.getElementById('explainText');
+const pausedBadge=document.getElementById('pausedBadge');
+let width, height;
+let running=true; // animations
+let t=0; // time
+let driftX=0, driftY=0; // starfield drift
+let hubbleAngle=0; // gentle rotation
+
+// audio
+const ambient=new Audio('https://cdn.pixabay.com/download/audio/2022/03/15/audio_c2e024e248.mp3?filename=deep-space-ambient-110372.mp3');
+ambient.loop=true;ambient.volume=0.25;
+
+// initialize sizes
+function resize(){
+  width=starCanvas.width = window.innerWidth;
+  height=starCanvas.height = window.innerHeight;
+  distant.width = Math.max(800, Math.floor(width*0.9));
+  distant.height = Math.max(400, Math.floor(height*0.7));
+  zoomCanvas.width = 900; zoomCanvas.height = 900; // fixed for zoom
+}
+window.addEventListener('resize',resize);resize();
+
+// ---------- STARFIELD (twinkle + moderate drift with parallax layers) ----------
+const starLayers = [[],[],[]];
+function initStars(){
+  for(let l=0;l<3;l++){
+    starLayers[l]=[];
+    const count = [120,70,40][l];
+    for(let i=0;i<count;i++){
+      starLayers[l].push({x:Math.random()*width,y:Math.random()*height,r:Math.random()*1.6+0.2,base:Math.random()*0.8+0.2,phase:Math.random()*Math.PI*2});
+    }
+  }
+}
+initStars();
+
+function drawStarfield(dt){
+  sctx.clearRect(0,0,width,height);
+  // drift increases slowly over time
+  driftX += 0.02*dt; driftY += 0.01*dt;
+  for(let l=0;l<3;l++){
+    const speedFactor = (l+1)*0.2; // closer layers move faster
+    for(const s of starLayers[l]){
+      // update position with drift
+      s.x = (s.x + driftX*speedFactor) % width;
+      s.y = (s.y + driftY*speedFactor) % height;
+      // twinkle
+      s.phase += 0.02*dt*(0.5+Math.random()*0.5);
+      const opacity = Math.max(0.15, Math.min(1, s.base + Math.sin(s.phase)*0.25));
+      sctx.beginPath(); sctx.arc(s.x, s.y, s.r,0,Math.PI*2);
+      sctx.fillStyle = `rgba(255,255,255,${opacity})`;
+      sctx.fill();
+    }
+  }
+}
+
+// ---------- DISTANT OBJECTS & SCENE DRAWING (stylized educational scenes) ----------
+let current='sun';
+select.addEventListener('change',()=>{current=select.value; updateExplanation();});
+function updateExplanation(){
+  const map = {
+    sun: 'Sun: stylized fusion-powered star. Watch flares, convection, and labeled layers.',
+    moon: 'Moon: phases demonstrated by illumination angle. No atmosphere. Tidal influence noted.',
+    mercury: 'Mercury: small, rocky, heavily cratered — stylized top-down view.',
+    venus: 'Venus: thick atmosphere and cloud bands; extreme greenhouse effect (stylized).',
+    mars: 'Mars: red planet with dust storms and polar caps (stylized).',
+    saturn: 'Saturn: ringed planet with prominent rings — stylized animation.',
+    neptune: 'Neptune: deep blue gas giant with subtle banding and storms (stylized).',
+    uranus: 'Uranus: icy giant, tilted rotation — stylized.',
+    pluto: 'Pluto: small, icy dwarf planet — stylized.',
+    milkyway: 'Milky Way: simplified spiral galaxy, rotate and label spiral arms.',
+    wormhole: 'Wormhole: speculative stylized tunnel — purely fictional visualization.',
+    blackhole: 'Black Hole: stylized accretion disk and gravitational lensing effect.',
+    whitehole: 'White Hole: hypothetical opposite of black hole — stylized burst/expel visualization.',
+    fusion: 'Fusion & Reactions: explains nuclear fusion in stars; planets do not host sustained fusion.',
+    starBegin: 'Star Birth: collapse of gas clouds → protostar formation (stylized).',
+    starEnd: 'Star Death: supernova or gentle shedding (depending on mass) — stylized.'
+  };
+  explainText.textContent = map[current] || '';
+}
+updateExplanation();
+
+function clearDistant(){ dctx.clearRect(0,0,distant.width,distant.height); }
+
+function drawSunScene(dt){
+  clearDistant();
+  const cx = distant.width*0.5, cy=distant.height*0.5;
+  // sun body (pulsing)
+  const pulse = 1+0.02*Math.sin(t*2);
+  const R = 150 * pulse;
+  const grad = dctx.createRadialGradient(cx,cy,10,cx,cy,R);
+  grad.addColorStop(0,'#fff9d6'); grad.addColorStop(0.2,'#ffd36b'); grad.addColorStop(0.6,'#ff8a3d'); grad.addColorStop(1,'rgba(255,120,40,0.0)');
+  dctx.fillStyle=grad; dctx.beginPath(); dctx.arc(cx,cy,R,0,Math.PI*2); dctx.fill();
+  // surface "granules" stylized
+  for(let i=0;i<40;i++){
+    const a=i*Math.PI*2/40 + t*0.02;
+    const x = cx + Math.cos(a)*(R*0.8 + Math.sin(t*0.5+i)*6);
+    const y = cy + Math.sin(a)*(R*0.8 + Math.cos(t*0.4+i)*6);
+    dctx.fillStyle = 'rgba(255,200,120,0.08)'; dctx.beginPath(); dctx.arc(x,y,10+Math.sin(t*0.7+i)*4,0,Math.PI*2); dctx.fill();
+  }
+  // solar flare animation
+  for(let i=0;i<6;i++){
+    const a = t*0.7 + i*1.0;
+    dctx.beginPath(); dctx.moveTo(cx + Math.cos(a)*(R*0.9), cy + Math.sin(a)*(R*0.9));
+    dctx.quadraticCurveTo(cx + Math.cos(a)*R*1.6, cy + Math.sin(a)*R*1.6, cx + Math.cos(a)*(R*1.2), cy + Math.sin(a)*(R*1.2));
+    dctx.strokeStyle = `rgba(255,180,80,${0.25+0.25*Math.sin(t*0.6+i)})`;
+    dctx.lineWidth = 2 + Math.sin(t+i)*1.5; dctx.stroke();
+  }
+  // labels
+  dctx.fillStyle='#cfefff'; dctx.font='18px monospace'; dctx.fillText('Photosphere', cx+R+12, cy-6);
+  dctx.fillText('Corona (outer)', cx+R+12, cy+18);
+}
+
+function drawMoonScene(dt){
+  clearDistant(); const cx=distant.width*0.5, cy=distant.height*0.5; const R=140;
+  // phase angle cycles
+  const phase = (t*0.1)%1; // 0-1
+  // full circle for moon body
+  dctx.beginPath(); dctx.arc(cx,cy,R,0,Math.PI*2); dctx.fillStyle='#cfcfcf'; dctx.fill();
+  // shadow mask for phase
+  dctx.save(); dctx.globalCompositeOperation='destination-out';
+  dctx.beginPath();
+  const px = cx + Math.cos(phase*Math.PI*2)*R*0.9;
+  dctx.arc(px,cy,R*0.98,0,Math.PI*2); dctx.fill(); dctx.restore();
+
+  // craters (stylized)
+  for(let i=0;i<18;i++){
+    const a=Math.random()*Math.PI*2; const r=R*(0.2+Math.random()*0.7);
+    const x=cx+Math.cos(a)*r; const y=cy+Math.sin(a)*r; const cr=6+Math.random()*14;
+    dctx.beginPath(); dctx.fillStyle='rgba(0,0,0,0.15)'; dctx.arc(x,y,cr,0,Math.PI*2); dctx.fill();
+  }
+  dctx.fillStyle='#cfefff'; dctx.font='16px monospace'; dctx.fillText('Moon — phases by illumination',cx-R-10,cy+R+30);
+}
+
+function drawPlanetScene(name,dt){
+  clearDistant(); const cx=distant.width*0.5, cy=distant.height*0.5; const R=140;
+  // basic colors by name
+  const pal = {
+    mercury:'#b8a88f', venus:'#e8cfa7', mars:'#d07a6a', saturn:'#e6d7b2', neptune:'#3b82f6', uranus:'#7bd1d6', pluto:'#b5c0d9'
+  };
+  const color = pal[name]||'#999';
+  // body
+  dctx.beginPath(); dctx.arc(cx,cy,R,0,Math.PI*2); dctx.fillStyle=color; dctx.fill();
+  // subtle banding for gas giants
+  if(['neptune','uranus','saturn'].includes(name)){
+    for(let i=-3;i<4;i++){
+      dctx.beginPath(); dctx.ellipse(cx,cy+i*12,R*(1-Math.abs(i)*0.06),R*0.6, Math.sin(t*0.2+i)*0.02,0,Math.PI*2);
+      dctx.fillStyle='rgba(0,0,0,0.04)'; dctx.fill();
+    }
+  }
+  // rings for saturn
+  if(name==='saturn'){
+    dctx.save(); dctx.translate(cx,cy); dctx.rotate(-0.3);
+    dctx.beginPath(); dctx.ellipse(0,0,R*1.6,R*0.6,0,0,Math.PI*2); dctx.strokeStyle='rgba(255,240,200,0.6)'; dctx.lineWidth=8; dctx.stroke();
+    dctx.restore();
+  }
+  dctx.fillStyle='#cfefff'; dctx.font='16px monospace'; dctx.fillText(name.charAt(0).toUpperCase()+name.slice(1),cx-R,cy+R+28);
+}
+
+function drawMilkyWay(dt){
+  clearDistant(); const cx=distant.width*0.5,cy=distant.height*0.5;
+  // spiral galaxy
+  const arms=4; const turns=3; const maxR=250;
+  for(let i=0;i<2000;i++){
+    const a = Math.random()*Math.PI*2;
+    const r = Math.pow(Math.random(),0.9)*maxR;
+    const arm = (Math.floor(Math.random()*arms));
+    const angleOffset = arm*(Math.PI*2/arms) + r/60;
+    const x = cx + Math.cos(a+angleOffset + t*0.02)*r;
+    const y = cy + Math.sin(a+angleOffset + t*0.02)*r*0.6;
+    const o = 0.3+Math.random()*0.7;
+    dctx.fillStyle = `rgba(255,255,255,${o*0.6})`; dctx.fillRect(x,y,1,1);
+  }
+  dctx.fillStyle='#cfefff'; dctx.font='16px monospace'; dctx.fillText('Milky Way — stylized spiral (not to scale)',cx-200,cy+maxR+40);
+}
+
+function drawWormhole(dt){
+  clearDistant(); const cx=distant.width*0.5,cy=distant.height*0.5; const R=220;
+  // tunnel rings
+  for(let i=0;i<60;i++){
+    const r = R*(i/60);
+    const a = t*0.8 - i*0.3;
+    dctx.beginPath(); dctx.strokeStyle=`rgba(125,211,252,${0.08+0.6*(1 - i/60)})`; dctx.lineWidth=2; dctx.arc(cx,cy,r, a%Math.PI, (a+Math.PI*1.1)%Math.PI);
+    dctx.stroke();
+  }
+  dctx.fillStyle='#cfefff'; dctx.font='16px monospace'; dctx.fillText('Wormhole — speculative visualization',cx-140,cy+R+30);
+}
+
+function drawBlackHole(dt){
+  clearDistant(); const cx=distant.width*0.5,cy=distant.height*0.5; const R=110;
+  // accretion disk
+  for(let i=0;i<30;i++){
+    const rr = R + i*6 + Math.sin(t*0.3+i)*4;
+    dctx.beginPath(); dctx.ellipse(cx,cy,rr,rr*0.4, i*0.1,0,Math.PI*2);
+    dctx.strokeStyle=`rgba(255,140,60,${0.04+0.02*i})`; dctx.lineWidth=3; dctx.stroke();
+  }
+  // event horizon
+  dctx.beginPath(); dctx.arc(cx,cy,R,0,Math.PI*2); dctx.fillStyle='rgba(0,0,0,1)'; dctx.fill();
+  dctx.fillStyle='#cfefff'; dctx.font='16px monospace'; dctx.fillText('Black Hole — stylized accretion disk & horizon',cx-R-160,cy+R+40);
+}
+
+function drawWhiteHole(dt){
+  clearDistant(); const cx=distant.width*0.5,cy=distant.height*0.5; const R=120;
+  // burst outward
+  for(let i=0;i<60;i++){
+    const a = i*(Math.PI*2/60) + t*0.6;
+    const rr = R + (Math.sin(t*0.5 + i)*60 + 80)*Math.abs(Math.sin(t*0.2 + i*0.1));
+    dctx.beginPath(); dctx.moveTo(cx,cy); dctx.lineTo(cx+Math.cos(a)*rr, cy+Math.sin(a)*rr);
+    dctx.strokeStyle=`rgba(200,255,255,${0.04+0.6*Math.abs(Math.sin(t*0.3+i))})`; dctx.lineWidth=2; dctx.stroke();
+  }
+  dctx.fillStyle='#cfefff'; dctx.font='16px monospace'; dctx.fillText('White Hole — hypothetical, stylized outflow',cx-R-130,cy+R+40);
+}
+
+function drawFusionScene(dt){
+  clearDistant(); const cx=distant.width*0.5,cy=distant.height*0.5; const R=140;
+  // small animated protons -> helium illustration
+  // background sun-like disk
+  const g = dctx.createRadialGradient(cx,cy,10,cx,cy,R);
+  g.addColorStop(0,'#fff9d6'); g.addColorStop(0.5,'#ffd36b'); g.addColorStop(1,'rgba(255,120,40,0.0)'); dctx.fillStyle=g; dctx.beginPath(); dctx.arc(cx,cy,R,0,Math.PI*2); dctx.fill();
+  // particles
+  for(let i=0;i<24;i++){
+    const angle = (t*0.8 + i*0.3) % (Math.PI*2);
+    const pr = 20 + 80*Math.abs(Math.sin(t*0.2 + i));
+    const x = cx + Math.cos(angle)*pr; const y = cy + Math.sin(angle)*pr;
+    dctx.beginPath(); dctx.arc(x,y,6,0,Math.PI*2); dctx.fillStyle='rgba(255,220,180,0.9)'; dctx.fill();
+    // occasional fusion flash
+    if(Math.abs(Math.sin(t+i))>0.98){ dctx.beginPath(); dctx.arc(x,y,18,0,Math.PI*2); dctx.fillStyle='rgba(255,250,190,0.12)'; dctx.fill(); }
+  }
+  // explanatory text
+  dctx.fillStyle='#cfefff'; dctx.font='15px monospace';
+  dctx.fillText('Nuclear fusion: hydrogen → helium releases energy (stars)',cx-R,cy+R+34);
+  dctx.fillText('Planets do not sustain fusion (they may have radioactive decay or short-lived fission events)',cx-R,cy+R+54);
+}
+
+function drawStarBegin(dt){
+  clearDistant(); const cx=distant.width*0.5,cy=distant.height*0.5; // protostar forming
+  // gas cloud background
+  for(let i=0;i<200;i++){
+    const x = cx + (Math.random()-0.5)*600; const y = cy + (Math.random()-0.5)*300;
+    const o = Math.random()*0.06; dctx.fillStyle = `rgba(120,170,255,${o})`; dctx.fillRect(x,y,2,2);
+  }
+  // collapsing core
+  const coreR = 20 + Math.abs(Math.sin(t*0.8))*60;
+  const g = dctx.createRadialGradient(cx,cy,5,cx,cy,coreR);
+  g.addColorStop(0,'#fff'); g.addColorStop(0.6,'#ffd'); g.addColorStop(1,'rgba(255,200,100,0)'); dctx.fillStyle=g; dctx.beginPath(); dctx.arc(cx,cy,coreR,0,Math.PI*2); dctx.fill();
+  dctx.fillStyle='#cfefff'; dctx.font='15px monospace'; dctx.fillText('Protostar: gravitational collapse of gas and dust',cx-coreR,cy+coreR+40);
+}
+
+function drawStarEnd(dt){
+  clearDistant(); const cx=distant.width*0.5,cy=distant.height*0.5;
+  // simulate a stylized supernova burst then remnant
+  if(Math.floor(t)%8 < 4){
+    // explosion phase
+    const burst = (Math.sin(t*6)+1)/2;
+    for(let i=0;i<120;i++){
+      const a = i*(Math.PI*2/120);
+      const r = Math.random()*300*burst;
+      dctx.beginPath(); dctx.fillStyle=`rgba(255,${120+Math.floor(100*Math.random())},${40+Math.floor(120*Math.random())},${0.02+0.4*Math.random()*burst})`;
+      dctx.fillRect(cx+Math.cos(a)*r,cy+Math.sin(a)*r,2,2);
+    }
+    dctx.fillStyle='#fff'; dctx.font='18px monospace'; dctx.fillText('Supernova (explosion)',cx-80,cy-10);
+  } else {
+    // remnant
+    const g=dctx.createRadialGradient(cx,cy,10,cx,cy,220); g.addColorStop(0,'#fff'); g.addColorStop(0.3,'#ffd'); g.addColorStop(1,'rgba(200,200,255,0.02)'); dctx.fillStyle=g; dctx.beginPath(); dctx.arc(cx,cy,180,0,Math.PI*2); dctx.fill();
+    dctx.fillStyle='#cfefff'; dctx.font='15px monospace'; dctx.fillText('Remnant: neutron star or white dwarf (stylized)',cx-200,cy+210);
+  }
+}
+
+// ---------- main draw loop ----------
+let last=performance.now();
+function loop(now){
+  const dt = (now-last)/16.666; last=now; if(!running){ requestAnimationFrame(loop); return; }
+  t += 0.016*dt; // scale time
+  // gentle hubble tracking rotation
+  hubbleAngle += 0.0006*dt; document.getElementById('hubble').style.transform = `rotateZ(${hubbleAngle}rad)`;
+  // draw starfield
+  drawStarfield(dt);
+  // draw selected scene
+  switch(current){
+    case 'sun': drawSunScene(dt); break;
+    case 'moon': drawMoonScene(dt); break;
+    case 'mercury': drawPlanetScene('mercury',dt); break;
+    case 'venus': drawPlanetScene('venus',dt); break;
+    case 'mars': drawPlanetScene('mars',dt); break;
+    case 'saturn': drawPlanetScene('saturn',dt); break;
+    case 'neptune': drawPlanetScene('neptune',dt); break;
+    case 'uranus': drawPlanetScene('uranus',dt); break;
+    case 'pluto': drawPlanetScene('pluto',dt); break;
+    case 'milkyway': drawMilkyWay(dt); break;
+    case 'wormhole': drawWormhole(dt); break;
+    case 'blackhole': drawBlackHole(dt); break;
+    case 'whitehole': drawWhiteHole(dt); break;
+    case 'fusion': drawFusionScene(dt); break;
+    case 'starBegin': drawStarBegin(dt); break;
+    case 'starEnd': drawStarEnd(dt); break;
+  }
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+
+// ---------- pause / resume motion & sound ----------
+pauseBtn.addEventListener('click',()=>{
+  running = !running;
+  if(running){ ambient.play().catch(()=>{}); pauseBtn.textContent='Pause Motion'; pausedBadge.style.display='none'; }
+  else { ambient.pause(); pauseBtn.textContent='Resume Motion'; pausedBadge.style.display='block'; }
+});
+// start ambient sound by default (attempt)
+ambient.play().catch(()=>{});
+
+// ---------- Export function: compose starfield + distant + hubble into PNG ----------
+exportBtn.addEventListener('click', ()=>{
+  // create temp canvas
+  const out = document.createElement('canvas'); out.width = distant.width; out.height = distant.height; const oc = out.getContext('2d');
+  // draw starfield scaled/cropped to distant canvas size
+  oc.fillStyle = '#000'; oc.fillRect(0,0,out.width,out.height);
+  // draw starfield by sampling our star layers positions approximately
+  // (simple approach: draw faint stars across)
+  for(let l=0;l<3;l++){
+    for(const s of starLayers[l]){
+      const x = (s.x/width)*out.width; const y=(s.y/height)*out.height; oc.beginPath(); oc.fillStyle=`rgba(255,255,255,${0.2+0.8*(s.base)})`; oc.arc(x,y, s.r*(out.width/width),0,Math.PI*2); oc.fill();
+    }
+  }
+  // draw distant canvas
+  oc.drawImage(distant,0,0);
+  // draw hubble svg as image
+  const svg = document.getElementById('hubble');
+  const svgData = new XMLSerializer().serializeToString(svg);
+  const svgBlob = new Blob([svgData],{type:'image/svg+xml;charset=utf-8'});
+  const url = URL.createObjectURL(svgBlob);
+  const img = new Image();
+  img.onload = ()=>{
+    // place the hubble at upper-left of export to mimic scene
+    const w = Math.floor(out.width*0.5); const h = Math.floor(w*svg.viewBox.baseVal.height/svg.viewBox.baseVal.width);
+    oc.drawImage(img, out.width-w-40, out.height-h-40, w, h);
+    const link = document.createElement('a'); link.download='hubble_scene.png'; link.href = out.toDataURL('image/png'); link.click();
+    URL.revokeObjectURL(url);
+  };
+  img.src=url;
+});
+
+// ---------- zoom: open zoom canvas with more detailed animation for the selected object ----------
+const zoomOpen = false;
+function openZoom(){ zoomView.style.display='flex'; zoomView.style.pointerEvents='auto'; }
+function closeZoom(){ zoomView.style.display='none'; zoomView.style.pointerEvents='none'; }
+select.addEventListener('dblclick', ()=>{ // double-click to open zoom
+  openZoom(); startZoomLoop();
+});
+
+let zoomRunning=false; let zt=0;
+function startZoomLoop(){ if(zoomRunning) return; zoomRunning=true; zt=0; zoomLoop(); }
+function stopZoomLoop(){ zoomRunning=false; }
+function zoomLoop(){ if(!zoomRunning) return; zt+=0.02; zctx.clearRect(0,0,zoomCanvas.width,zoomCanvas.height); const cx=zoomCanvas.width/2, cy=zoomCanvas.height/2;
+  // draw based on current
+  if(current==='sun' || current==='fusion'){
+    // zoomed sun with labeled layers and animated fusion flashes
+    const R = 300 + 30*Math.sin(zt*1.2);
+    const g = zctx.createRadialGradient(cx,cy,10,cx,cy,R);
+    g.addColorStop(0,'#fff9d6'); g.addColorStop(0.4,'#ffd36b'); g.addColorStop(1,'rgba(255,80,20,0)'); zctx.fillStyle=g; zctx.beginPath(); zctx.arc(cx,cy,R,0,Math.PI*2); zctx.fill();
+    // core label
+    zctx.fillStyle='#cfefff'; zctx.font='20px monospace'; zctx.fillText('Core (fusion)',cx-60,cy+6);
+    // animated fusion pulses
+    for(let i=0;i<20;i++){
+      const a = zt*1.5 + i*0.314; const pr = 40 + (i%6)*18 + Math.sin(zt+i)*8;
+      zctx.beginPath(); zctx.arc(cx+Math.cos(a)*pr,cy+Math.sin(a)*pr,8+Math.sin(zt+i)*4,0,Math.PI*2);
+      zctx.fillStyle='rgba(255,240,200,0.85)'; zctx.fill();
+    }
+  } else if(current==='moon'){
+    // zoomed moon surface
+    zctx.fillStyle='#1b2430'; zctx.fillRect(0,0,zoomCanvas.width,zoomCanvas.height);
+    for(let i=0;i<300;i++){ const x=Math.random()*zoomCanvas.width; const y=Math.random()*zoomCanvas.height; const r=1+Math.random()*6; zctx.fillStyle='rgba(200,200,200,'+(0.04+Math.random()*0.2)+')'; zctx.beginPath(); zctx.arc(x,y,r,0,Math.PI*2); zctx.fill(); }
+    zctx.fillStyle='#cfefff'; zctx.font='20px monospace'; zctx.fillText('Moon surface (stylized craters)',40,40);
+  } else if(['mercury','venus','mars','saturn','neptune','uranus','pluto'].includes(current)){
+    // big planet close-up: banding, rings, clouds
+    zctx.fillStyle='#051221'; zctx.fillRect(0,0,zoomCanvas.width,zoomCanvas.height);
+    const R=320; const cx2=zoomCanvas.width/2, cy2=zoomCanvas.height/2;
+    // base color mapping
+    const pal = {mercury:'#a9a3a0', venus:'#e5cfb2', mars:'#b74f3f', saturn:'#d9caa9', neptune:'#2d6ce6', uranus:'#6fd8d2', pluto:'#bfc7d8'};
+    const color=pal[current]||'#999';
+    zctx.beginPath(); zctx.arc(cx2,cy2,R,0,Math.PI*2); zctx.fillStyle=color; zctx.fill();
+    if(current==='saturn'){
+      zctx.save(); zctx.translate(cx2,cy2); zctx.rotate(-0.35); zctx.beginPath(); zctx.ellipse(0,0,R*1.7,R*0.6,0,0,Math.PI*2); zctx.strokeStyle='rgba(255,240,200,0.85)'; zctx.lineWidth=12; zctx.stroke(); zctx.restore();
+    }
+    zctx.fillStyle='#cfefff'; zctx.font='20px monospace'; zctx.fillText(current.toUpperCase(),cx2-R+10,cy2+R+30);
+  } else if(current==='milkyway'){
+    // zoomed galaxy arm
+    zctx.fillStyle='#000'; zctx.fillRect(0,0,zoomCanvas.width,zoomCanvas.height);
+    for(let i=0;i<4000;i++){ const a=Math.random()*Math.PI*2; const r=Math.pow(Math.random(),0.7)*700; const x=zoomCanvas.width/2+Math.cos(a)*r; const y=zoomCanvas.height/2+Math.sin(a)*r*0.5; zctx.fillStyle='rgba(255,255,255,'+(0.2*Math.random())+')'; zctx.fillRect(x,y,1,1);} 
+    zctx.fillStyle='#cfefff'; zctx.font='20px monospace'; zctx.fillText('Milky Way — arm close-up (stylized)',40,40);
+  } else if(current==='wormhole'||current==='blackhole'||current==='whitehole'){
+    // zoomed tunnel/horizon effects
+    zctx.fillStyle='#000'; zctx.fillRect(0,0,zoomCanvas.width,zoomCanvas.height);
+    for(let i=0;i<120;i++){ const a=i*(Math.PI*2/120)+zt*0.8; const r = 30 + i*6; zctx.beginPath(); zctx.strokeStyle=`rgba(125,211,252,${0.02+i*0.006})`; zctx.lineWidth=2; zctx.arc(zoomCanvas.width/2,zoomCanvas.height/2,r,a,a+Math.PI*1.4); zctx.stroke(); }
+    zctx.fillStyle='#cfefff'; zctx.font='20px monospace'; zctx.fillText(current.replace('blackhole','Black Hole').toUpperCase(),40,40);
+  } else if(current==='fusion' || current==='starBegin' || current==='starEnd'){
+    // reuse earlier larger-scale animations but zoomed
+    zctx.fillStyle='#050617'; zctx.fillRect(0,0,zoomCanvas.width,zoomCanvas.height);
+    // draw a bright core and labels depending on selection
+    if(current==='fusion'){
+      const R=220; const cx2=zoomCanvas.width/2, cy2=zoomCanvas.height/2;
+      const g=zctx.createRadialGradient(cx2,cy2,10,cx2,cy2,R); g.addColorStop(0,'#fff'); g.addColorStop(0.5,'#ffd'); g.addColorStop(1,'rgba(255,200,100,0)'); zctx.fillStyle=g; zctx.beginPath(); zctx.arc(cx2,cy2,R,0,Math.PI*2); zctx.fill(); zctx.fillStyle='#cfefff'; zctx.font='20px monospace'; zctx.fillText('Fusion: H → He in stellar cores',cx2-R,cy2+R+40);
+    } else if(current==='starBegin'){
+      zctx.fillStyle='#cfefff'; zctx.font='20px monospace'; zctx.fillText('Protostar collapse and ignition (stylized)',40,40);
+    } else if(current==='starEnd'){
+      zctx.fillStyle='#cfefff'; zctx.font='20px monospace'; zctx.fillText('Star Death: supernova or white dwarf (stylized)',40,40);
+    }
+  }
+  requestAnimationFrame(zoomLoop);
+}
+
+// close zoom when clicking outside zoomCanvas
+zoomView.addEventListener('click',(e)=>{ if(e.target===zoomView){ zoomView.style.display='none'; zoomRunning=false; }});
+
+// accessibility: keyboard shortcuts
+window.addEventListener('keydown',(e)=>{
+  if(e.key===' '){ running = !running; if(!running){ ambient.pause(); pauseBtn.textContent='Resume Motion'; pausedBadge.style.display='block'; } else { ambient.play().catch(()=>{}); pauseBtn.textContent='Pause Motion'; pausedBadge.style.display='none'; } }
+  if(e.key==='e'){ // export
+    document.getElementById('btnExport').click();
+  }
+});
+
+</script>
+</body>
+</html>
